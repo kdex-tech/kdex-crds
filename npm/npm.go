@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -21,7 +22,26 @@ import (
 const (
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
+
+	// maxTarballPackageJSONBytes bounds the package.json read from a package
+	// tarball. Real ones are a few KiB; the largest public ones are well
+	// under 100KiB.
+	maxTarballPackageJSONBytes = 1 << 20
 )
+
+// maxPackageInfoBytes bounds a package metadata (packument) response, read
+// whole into memory and decompressed by the transport. Full packuments of
+// popular scoped packages measured 0.3-16MiB (December 2026: @types/node
+// 11MiB, @typescript-eslint/parser 16MiB); 64MiB leaves 4x room over the
+// largest. A var so tests can lower it.
+var maxPackageInfoBytes int64 = 64 << 20
+
+// registryTimeout bounds a whole registry request, its body included.
+const registryTimeout = 30 * time.Second
+
+// registryClient is shared by every registry request, so their connections
+// are reused, and none can hang.
+var registryClient = &http.Client{Timeout: registryTimeout}
 
 var scopedPackageRegex = regexp.MustCompile(`^@[a-z0-9-~][a-z0-9-._~]*\/[a-z0-9-~][a-z0-9-._~]*$`)
 
@@ -105,8 +125,7 @@ func (r *Registry) fetchTarballPackageJSON(tarballURL string) (p *PackageJSON, e
 		req.Header.Set("Authorization", auth)
 	}
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := registryClient.Do(req)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to fetch tarball: %s", tarballURL), err)
 	}
@@ -141,8 +160,16 @@ func (r *Registry) fetchTarballPackageJSON(tarballURL string) (p *PackageJSON, e
 		}
 		// npm packs everything under a top-level "package/" directory.
 		if hdr.Name == "package/package.json" {
+			// Read whole, not decoded from the stream: a Decoder stops at the
+			// end of the value, so it would miss a tarball corrupt or cut
+			// short after it (and Go 1.27's drops an error a Read returns
+			// with bytes); and bounded, as the entry is registry-controlled.
+			data, err := readAllLimited(tr, maxTarballPackageJSONBytes)
+			if err != nil {
+				return nil, errors.Join(fmt.Errorf("failed to read tarball package.json: %s", tarballURL), err)
+			}
 			pkg := &PackageJSON{}
-			if err := json.NewDecoder(tr).Decode(pkg); err != nil {
+			if err := json.Unmarshal(data, pkg); err != nil {
 				return nil, errors.Join(fmt.Errorf("failed to decode tarball package.json: %s", tarballURL), err)
 			}
 			return pkg, nil
@@ -150,6 +177,19 @@ func (r *Registry) fetchTarballPackageJSON(tarballURL string) (p *PackageJSON, e
 	}
 
 	return nil, fmt.Errorf("tarball missing package/package.json: %s", tarballURL)
+}
+
+// readAllLimited reads r to its end, or fails once it holds more than limit
+// bytes, rather than reading on into memory.
+func readAllLimited(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("more than %d bytes", limit)
+	}
+	return data, nil
 }
 
 func (r *Registry) GetPackageInfo(packageName string) (p *PackageInfo, e error) {
@@ -167,8 +207,7 @@ func (r *Registry) GetPackageInfo(packageName string) (p *PackageInfo, e error) 
 
 	req.Header.Set("Accept", "application/vnd.npm.formats+json")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := registryClient.Do(req)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to do request: %s", packageURL), err)
 	}
@@ -184,11 +223,12 @@ func (r *Registry) GetPackageInfo(packageName string) (p *PackageInfo, e error) 
 
 	packageInfo := &PackageInfo{}
 
-	var body []byte
-	if body, err = io.ReadAll(resp.Body); err == nil {
-		if err = json.Unmarshal(body, &packageInfo); err != nil {
-			return nil, errors.Join(fmt.Errorf("failed to unmarshal package info: %s", packageURL), err)
-		}
+	body, err := readAllLimited(resp.Body, maxPackageInfoBytes)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("failed to read package info: %s", packageURL), err)
+	}
+	if err = json.Unmarshal(body, &packageInfo); err != nil {
+		return nil, errors.Join(fmt.Errorf("failed to unmarshal package info: %s", packageURL), err)
 	}
 
 	return packageInfo, nil
