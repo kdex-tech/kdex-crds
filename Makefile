@@ -69,6 +69,17 @@ docs: generate crd-ref-docs ## Generate CRD reference documentation.
 	@sed -i 's/kubernetesVersion: [0-9.]*/kubernetesVersion: $(K8S_VERSION)/' crd-ref-docs-config.yaml
 	$(CRD_REF_DOCS) --source-path=api/v1alpha1 --config=crd-ref-docs-config.yaml --renderer=markdown --output-path=CRD_REFERENCE.md
 
+# golangci-lint type-checks against the Go toolchain it runs under, and only
+# understands what the Go that built it does: a binary cached in bin/ by one
+# toolchain panics ("file requires newer Go version") or fails to type-check
+# ("export data version N is greater than maximum supported") under a newer
+# one, such as a workstation's default Go running ahead of go.mod's
+# (kdex-tech/nexus-manager#71). Lint under go.mod's go version, as CI does
+# (setup-go reads go.mod), so any golangci-lint built with that Go or later
+# works whatever the default Go is.
+LINT_GOTOOLCHAIN ?= go$(shell awk '$$1 == "go" { print $$2; exit }' go.mod)
+lint lint-fix lint-config: export GOTOOLCHAIN = $(LINT_GOTOOLCHAIN)
+
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
 	$(GOLANGCI_LINT) run
