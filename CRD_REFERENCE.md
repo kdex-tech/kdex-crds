@@ -1224,6 +1224,7 @@ _Appears in:_
 | `volumeMounts` _[VolumeMount](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#volumemount-v1-core) array_ | volumeMounts mount the entries from Volumes into the function's runtime<br />container. Forwarded verbatim onto the Knative Service container's<br />volumeMounts. Pairs with Volumes above. See kdex-tech/kdex-crds#10. |  | Optional: \{\} <br /> |
 | `internal` _boolean_ | internal, when true, prevents EXTERNAL exposure of this function: its<br />OpenAPI paths are omitted from the host's /-/openapi catalog, no route<br />is registered on the host mux for its basePath, and (as defense-in-<br />depth) the rendered Knative Service is labeled<br />networking.knative.dev/visibility=cluster-local. The function stays<br />reachable at its Knative Service cluster-local URL<br />(<name>.<namespace>.svc.cluster.local) for in-cluster callers (e.g.<br />host-manager auth.HTTPLookup credential checks, backend-for-backend<br />RPCs, internal webhooks). Defaults to false (existing external-exposure<br />behavior). See kdex-tech/kdex-crds#6. | false | Optional: \{\} <br /> |
 | `scaling` _[ScalingConfig](#scalingconfig)_ | scaling configures autoscaling (min/max replicas, target, autoscaler<br />metric, …) for the function's Knative Service. Honored for every build<br />origin (executable / source / generator); inert for backend-backed<br />functions, which proxy to an existing Service and have no host-managed<br />Knative Service to scale. |  | Optional: \{\} <br /> |
+| `tokenExchange` _[KDexFunctionTokenExchange](#kdexfunctiontokenexchange)_ | tokenExchange limits which functions may exchange their function access<br />tokens for a token to this function (RFC 8693 token exchange).<br />Unset (the default): any function may exchange into this one.<br />Set: only the functions listed in tokenExchange.from may.<br />Set with an empty or absent from (`tokenExchange: \{\}`): no function may.<br />It governs token exchange only; client_credentials tokens for this<br />function are governed by the requesting client's allowed resources. |  | Optional: \{\} <br /> |
 
 
 #### KDexFunctionState
@@ -1249,6 +1250,24 @@ _Appears in:_
 | `Ready` | 7. KDexFunctionStateReady indicates the function is ready for invocation.<br /> |
 
 
+
+
+#### KDexFunctionTokenExchange
+
+
+
+KDexFunctionTokenExchange limits which functions may exchange their
+function access tokens for a token to a KDexFunction. It governs token
+exchange only, not client_credentials.
+
+
+
+_Appears in:_
+- [KDexFunctionSpec](#kdexfunctionspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `from` _string array_ | from names the KDexFunctions, in the same namespace as this one, whose<br />function access tokens may be exchanged for a token to this function.<br />An empty list (or no from) admits no function; to admit any function,<br />leave tokenExchange unset instead.<br />The host identifies the source of an exchange by the audience of its<br />function access token, not by its name. Functions served by the same<br />backend Service share one audience, so listing one such function also<br />admits every other function on that backend. |  | MaxItems: 64 <br />Optional: \{\} <br />items:MaxLength: 253 <br />items:Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br /> |
 
 
 #### KDexHost

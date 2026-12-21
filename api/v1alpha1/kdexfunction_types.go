@@ -267,6 +267,37 @@ type KDexFunctionSpec struct {
 	// Knative Service to scale.
 	// +kubebuilder:validation:Optional
 	Scaling *ScalingConfig `json:"scaling,omitempty" protobuf:"bytes,14,opt,name=scaling"`
+
+	// tokenExchange limits which functions may exchange their function access
+	// tokens for a token to this function (RFC 8693 token exchange).
+	// Unset (the default): any function may exchange into this one.
+	// Set: only the functions listed in tokenExchange.from may.
+	// Set with an empty or absent from (`tokenExchange: {}`): no function may.
+	// It governs token exchange only; client_credentials tokens for this
+	// function are governed by the requesting client's allowed resources.
+	// +kubebuilder:validation:Optional
+	TokenExchange *KDexFunctionTokenExchange `json:"tokenExchange,omitempty" protobuf:"bytes,15,opt,name=tokenExchange"`
+}
+
+// KDexFunctionTokenExchange limits which functions may exchange their
+// function access tokens for a token to a KDexFunction. It governs token
+// exchange only, not client_credentials.
+type KDexFunctionTokenExchange struct {
+	// from names the KDexFunctions, in the same namespace as this one, whose
+	// function access tokens may be exchanged for a token to this function.
+	// An empty list (or no from) admits no function; to admit any function,
+	// leave tokenExchange unset instead.
+	//
+	// The host identifies the source of an exchange by the audience of its
+	// function access token, not by its name. Functions served by the same
+	// backend Service share one audience, so listing one such function also
+	// admits every other function on that backend.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +listType=set
+	From []string `json:"from,omitempty" protobuf:"bytes,1,rep,name=from"`
 }
 
 // KDexFunctionState reflects the current state of a KDexFunction.

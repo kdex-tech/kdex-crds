@@ -44,7 +44,7 @@ func TestOptionalFieldsAreOmittedWhenUnset(t *testing.T) {
 		{"KDexPageSpec.contact", KDexPageSpec{}, []string{"contact"}},
 		{"NavigationHints.weight", NavigationHints{}, []string{"weight"}},
 		{"Runtime.resources", Runtime{}, []string{"resources"}},
-		{"KDexFunctionSpec.metadata+origin", KDexFunctionSpec{}, []string{"metadata", "origin"}},
+		{"KDexFunctionSpec.metadata+origin+tokenExchange", KDexFunctionSpec{}, []string{"metadata", "origin", "tokenExchange"}},
 		{"KDexHostSpec.registries", KDexHostSpec{}, []string{"registries"}},
 		// A nil slice with no omitempty marshals to JSON `null`, and the CRD
 		// declares this key `type: array`. nexus-manager's mutating webhook
