@@ -28,10 +28,6 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// dns1123Subdomain is the repo's DNS-1123 subdomain name pattern (as on
-// KDexHostExtension's Helm release name), the shape of a KDexFunction name.
-const dns1123Subdomain = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-
 // tokenExchangeSchema is the subset of spec.tokenExchange's generated schema
 // the apiserver enforces on spec.tokenExchange.from.
 type tokenExchangeSchema struct {
@@ -109,13 +105,21 @@ func TestKDexFunctionTokenExchangeSchema(t *testing.T) {
 	assert.Equal(t, "set", f.ListType)
 	assert.Equal(t, "string", f.Items.Type)
 	assert.Equal(t, 253, f.Items.MaxLength)
-	assert.Equal(t, dns1123Subdomain, f.Items.Pattern)
+	// A KDexFunction name is a DNS-1123 subdomain: the same pattern as the
+	// generated KDexHost companion chart (Helm release) name, so the two
+	// markers cannot drift apart.
+	assert.Equal(t, companionChartNameSchema(t)["pattern"], f.Items.Pattern)
 
 	// The descriptions are user-facing (kubectl explain, CRD_REFERENCE.md):
 	// together they must state each part of the contract.
 	d := strings.Join(strings.Fields(s.Description), " ")
 	for _, want := range []string{"Unset", "any function", "only the functions listed", "no function may", "client_credentials"} {
 		assert.Containsf(t, d, want, "tokenExchange description must cover %q", want)
+	}
+	// A null tokenExchange is unset (any), so the description must say so and
+	// name the explicit form that admits none.
+	for _, want := range []string{"`tokenExchange: {}`", "null"} {
+		assert.Containsf(t, d, want, "tokenExchange description must say %q", want)
 	}
 	fd := strings.Join(strings.Fields(f.Description), " ")
 	for _, want := range []string{"same namespace", "audience", "backend Service", "also admits"} {

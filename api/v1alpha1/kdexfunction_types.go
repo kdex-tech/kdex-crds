@@ -275,6 +275,9 @@ type KDexFunctionSpec struct {
 	// Set with an empty or absent from (`tokenExchange: {}`): no function may.
 	// It governs token exchange only; client_credentials tokens for this
 	// function are governed by the requesting client's allowed resources.
+	// An absent or null tokenExchange is unset (any function may exchange in).
+	// To admit none, write `tokenExchange: {}` or `from: []`, and make sure
+	// templating keeps it: a Helm `with` or `if` block drops an empty map.
 	// +kubebuilder:validation:Optional
 	TokenExchange *KDexFunctionTokenExchange `json:"tokenExchange,omitempty" protobuf:"bytes,15,opt,name=tokenExchange"`
 }
