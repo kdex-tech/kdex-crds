@@ -95,6 +95,43 @@ func TestCompanionChartName_IsAHelmReleaseName(t *testing.T) {
 	}
 }
 
+// kdx_attenuated and kdx_grants_withheld are host marker claims host-manager
+// drops at mint (kdex-tech/host-manager#332); a rule that targets either, or a
+// path beneath one, would be silently ignored, so admission refuses it
+// (kdex-tech/kdex-crds#37).
+func TestClaimMappings_RefuseHostMarkerClaims(t *testing.T) {
+	assert.Contains(t, ReservedClaimTargets(), "kdx_attenuated")
+	assert.Contains(t, ReservedClaimTargets(), "kdx_grants_withheld")
+
+	hostAuth := crdSpecSchema(t, "kdex.dev_kdexhosts.yaml")["properties"].(map[string]any)["auth"].(map[string]any)["properties"].(map[string]any)
+	fn := crdSpecSchema(t, "kdex.dev_kdexfunctions.yaml")["properties"].(map[string]any)
+	ext := crdSpecSchema(t, "kdex.dev_kdexhostextensions.yaml")["properties"].(map[string]any)
+
+	env, err := cel.NewEnv(cel.Variable("self", cel.MapType(cel.StringType, cel.StringType)))
+	require.NoError(t, err)
+
+	for name, props := range map[string]map[string]any{
+		"KDexHost spec.auth":     hostAuth,
+		"KDexFunction spec":      fn,
+		"KDexHostExtension spec": ext,
+	} {
+		ast, iss := env.Compile(reservedRule(t, claimMappingsItems(t, props)))
+		require.NoError(t, iss.Err(), name)
+		prg, err := env.Program(ast)
+		require.NoError(t, err, name)
+		admits := func(target string) bool {
+			out, _, err := prg.Eval(map[string]any{"self": map[string]string{"targetPropPath": target}})
+			require.NoError(t, err, name)
+			return out.Value().(bool)
+		}
+		for _, claim := range []string{"kdx_attenuated", "kdx_grants_withheld"} {
+			assert.False(t, admits(claim), "%s: %s", name, claim)
+			assert.False(t, admits(claim+".x"), "%s: %s.x", name, claim)
+		}
+		assert.True(t, admits("kdx_attenuated_x"), "%s: kdx_attenuated_x is a different claim", name)
+	}
+}
+
 // client_id is the RFC 9068 client the mint issued a FAT to; no claimMappings
 // rule may write it, nor a path beneath it (kdex-tech/host-manager#295).
 func TestClaimMappings_RefuseClientID(t *testing.T) {
