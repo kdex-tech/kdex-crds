@@ -1,6 +1,6 @@
 # KDexFunction Runtime Contract
 
-**Status:** Draft v0.1. Describes current behaviour; the sections marked *Proposed* do not exist yet.
+**Status:** Draft v0.2 (2026-12-24). Describes current behaviour: fngogen 0.8.0 with the function-grant check (kdex-tech/fngogen#34) and host-manager v0.41. The sections marked *Proposed* do not exist yet.
 
 This document defines what a function image must do to serve a `KDexFunction` with
 `spec.origin.executable` or `spec.origin.source`, and what the platform guarantees in return.
@@ -11,8 +11,12 @@ It is written for **generator authors** first. KDex's model is codegen, not a ru
 library: a generator turns the function's OpenAPI document into a server whose
 security, binding and lifecycle code is fully generated, and leaves the author
 nothing to write except one stub per operation. Conformance is therefore a property of
-the generator, and this spec is what each generator (`fngogen` for Go, `fnnodejsgen`
-for TypeScript, future ones) must target.
+the generator.
+- **The generator.** fngogen is becoming `fngen`: one generator with a language-neutral
+  core and one backend per language, Go today, nodejs next (kdex-tech/fngogen#33).
+- **What every backend targets.** This spec.
+- **The executable check.** fngogen's HTTP-level conformance suite (§11) runs the same
+  cases against every backend.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -21,9 +25,10 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 | Role | Component | Responsibility |
 |---|---|---|
 | **Host** | host-manager (per KDexHost) | Routes requests to the function, authenticates the caller, runs the entitlement gate, mints the Function Access Token (FAT). |
+| **Admission** | nexus-manager | Refuses a `KDexFunction` whose `spec.api` security the host or the function could never satisfy (§6.2). |
 | **Deployer** | host-manager + FaaS adaptor (knative-deployer) | Runs the image as a Knative Service and injects the environment in §4. |
-| **Generator** | fngogen, fnnodejsgen, … | Turns the function's OpenAPI document into a conforming server plus author stubs. |
-| **Function** | the image | Serves the operations in `spec.api`, verifies credentials, and enforces entitlements again as defence in depth. |
+| **Generator** | fngogen / `fngen` (Go; nodejs backend in progress) | Turns the function's OpenAPI document into a conforming server plus author stubs. |
+| **Function** | the image | Serves the operations in `spec.api`, verifies the FAT, and enforces entitlements again as defence in depth. |
 
 ## 2. The contract is `spec.api`
 
@@ -34,12 +39,11 @@ all derive from it.
 ### 2.1 The generator input document
 
 `spec.api` alone is not a complete OpenAPI document: operations name security schemes
-(`bearer`, `apiKeyHeader`, `oauth2`, …) that the **host** defines. The generator's input
+(`bearer`, `oauth2`, `apiKeyHeader`, …) that the **host** defines. The generator's input
 MUST be the host-rendered *one-off* document, which is `spec.api` plus:
 
 - `components.securitySchemes`: only the host schemes the function's operations
-  reference (host-manager `internal/openapi/openapi.go` `BuildOneOff`, scheme
-  definitions in `internal/host/host.go` `SecuritySchemes`);
+  reference;
 - `servers`: the host URL;
 - `info`, the operation extensions `x-kdex-type` and `x-kdex-metadata`, and the
   standard `components.responses` (e.g. `Unauthorized`).
@@ -47,29 +51,27 @@ MUST be the host-rendered *one-off* document, which is `spec.api` plus:
 The same document is served at `status.openAPISchemaURL`
 (`<scheme>://<domain>/-/openapi?type=function&tag=<name>`) for functions that are not `internal`.
 
-**Client-side rendering.** Codegen runs on the client, so the client must produce this
-document itself, byte for byte, from the CR (it can't fetch the document for an `internal`
-function).
+**One builder.**
+- The one-off document is built by `kdex.dev/crds/openapi`: `NewOneOffBuilder().BuildOneOff(serverURL, fn)`,
+  plus the host's scheme registry (`SecuritySchemes()`).
+- host-manager renders it with this package for in-cluster codegen, and client-side codegen
+  uses the same package. Golden tests (`openapi/testdata/oneoff`) pin its output byte for byte.
+- The document is serialized with `json.MarshalIndent(doc, "", "  ")` plus a trailing newline.
+- Client-side codegen has to render the document itself, from the CR: it can't fetch the
+  document for an `internal` function. The CLI for that (`fngen local`, kdex-tech/fngogen#2)
+  is planned on the fngen core. Non-Go tooling consumes the rendered document and never
+  re-ports the builder.
 
-- The builder lives in kdex-crds as `kdex.dev/crds/openapi`: `NewOneOffBuilder().BuildOneOff(serverURL, fn)`
-  for client-side use, plus the host's scheme registry (`SecuritySchemes()`).
-  host-manager and `fngogen build-spec` / `fngogen local` import this one implementation,
-  and golden tests (`openapi/testdata/oneoff`) pin its output byte for byte.
-- Non-Go generators consume its output (the `fngogen build-spec` binary or the document
-  file). They never re-port it.
-- The document is serialized with `json.MarshalIndent(doc, "", "  ")` plus a trailing
-  newline.
+The host-defined schemes, and what each one means in `spec.api`, are in §6.2. In summary:
 
-The host-defined schemes are:
-
-| Scheme name | Type | Credential location |
-|---|---|---|
-| `bearer` | `http` / `bearer` (JWT) | `Authorization: Bearer` |
-| `oauth2` | `oauth2` (authorizationCode, clientCredentials, password) | `Authorization: Bearer` |
-| `oidc` | `openIdConnect` | `Authorization: Bearer` |
-| `apiKeyCookie` | `apiKey` in cookie | `X-API-TOKEN` cookie |
-| `apiKeyHeader` | `apiKey` in header | `X-API-TOKEN` header |
-| `apiKeyQuery` | `apiKey` in query | `api_token` query parameter |
+| Scheme name | Type | Credential location | Usable in `spec.api` |
+|---|---|---|---|
+| `bearer` | `http` / `bearer` (JWT) | `Authorization: Bearer` | yes |
+| `oauth2` | `oauth2` (authorizationCode, clientCredentials, password) | `Authorization: Bearer` | yes |
+| `apiKeyCookie` | `apiKey` in cookie | `X-API-TOKEN` cookie | only as its own alternative, beside a `bearer` or `oauth2` one |
+| `apiKeyHeader` | `apiKey` in header | `X-API-TOKEN` header | as above |
+| `apiKeyQuery` | `apiKey` in query | `api_token` query parameter | as above |
+| `oidc` | `openIdConnect` | — | **no**: refused at admission and generation |
 
 ### 2.2 KDex extensions consumed
 
@@ -80,13 +82,14 @@ The host-defined schemes are:
 - **`x-entitlement-binding`** (operation level) declares where each `{placeholder}` in a
   requirement takes its value from: an object mapping placeholder → non-empty ordered list
   of `{in: path|query|header, name}`. See §6.3.
-- **`x-ogen-raw-response`** is a Go-generator implementation detail for streaming
-  (§7.3). Generators for other languages MAY ignore it.
+- **`x-ogen-raw-response`** is a Go-backend implementation detail for streaming
+  (§7.3). Other backends MAY ignore it.
 
 ### 2.3 Limits (enforced by the CRD)
 
-- `basePath` matches `^(/\w[\w-]*){2,8}$`, at most 64 characters.
-- 1–16 path items, each under `basePath`; at most 10 component schemas.
+- `basePath` matches `^(/\w[\w-]*){2,8}$`, at most 64 characters, so it never contains the
+  `:` that would break the function grant named after it (§6.2).
+- 1–32 path items, each under `basePath`; at most 10 component schemas.
 
 ## 3. Process
 
@@ -94,11 +97,12 @@ The host-defined schemes are:
 |---|---|
 | Listen | HTTP/1.1 on `0.0.0.0:$PORT`. `PORT` is injected by Knative; the default MUST be `8080`. One container per pod; declare no other ports. |
 | Statelessness | Instances scale from 0 to N (`spec.scaling`). Default `minScale` is 0, so cold starts are expected. No local state may outlive a request. |
-| Startup | The function SHOULD tolerate the host being briefly unavailable at startup. Fetching JWKS with backoff is the reference behaviour: 6 attempts, 1s doubling, about 63s total. A Knative Revision that crash-loops on startup is permanently poisoned until the next generation. |
-| Readiness | No probe is configured, so Knative's default TCP probe on `$PORT` applies. The function MUST NOT accept connections before it can verify credentials. |
-| Shutdown | On `SIGTERM` the function MUST stop accepting new connections and drain in-flight requests for up to `SHUTDOWN_GRACE_SECONDS` (default 20s, below Kubernetes' 30s `terminationGracePeriodSeconds`). Long-lived streams SHOULD end promptly so clients reconnect elsewhere. |
+| Startup | A secured function MUST refuse to start without `AUDIENCE`, `ISSUER`, `JWKS_URL` or a valid `FUNCTION_BASEPATH` (§4.1). It MUST NOT exit because the host's JWKS is unreachable. It starts listening, fetches the JWKS in the background with backoff (reference: 1s to 30s, jittered), and answers **503 with `Retry-After`** to any call presenting a token until keys load. A Knative Revision that crash-loops on startup is permanently poisoned until the next generation. |
+| JWKS refresh | Refresh periodically and on an unknown `kid`, at most one unknown-`kid` fetch a minute. A document over 1 MiB, or one with no usable public signing key, counts as not loaded and never replaces keys already loaded. |
+| Readiness | No probe is configured, so Knative's default TCP probe on `$PORT` applies. Before the JWKS loads, calls that need no token (`{}` / `security: []`) are served and calls with a token get 503. |
+| Shutdown | On `SIGTERM` the function MUST stop accepting new connections and drain in-flight requests for up to `SHUTDOWN_GRACE_SECONDS` (default 20, at most 300; below Kubernetes' 30s `terminationGracePeriodSeconds` by default). Long-lived streams SHOULD end promptly so clients reconnect elsewhere. |
 | Timeouts | The function MUST NOT impose a write timeout on `text/event-stream` responses. Reference values: 10s read-header, 120s idle. |
-| Logs | Write to stdout/stderr. No log protocol is defined (*gap*, see §10). |
+| Logs | Write to stdout/stderr. Logs MUST NOT carry claim values or tokens; with `DEBUG=true`, log claim names and binding keys, never their values. No log format is defined (§10). |
 
 ## 4. Environment
 
@@ -109,31 +113,34 @@ Source: host-manager `internal/deploy/deploy.go`.
 | Var | Value | Use |
 |---|---|---|
 | `AUDIENCE` | `http://<fn-name>.<fn-namespace>.svc.cluster.local` | Expected `aud` of every token addressed to this function (§5). |
-| `ISSUER` | `<host scheme>://<host domains[0]>` | Expected `iss`; also the base of `ISSUER + "/-/token"` for token exchange (§8). |
+| `ISSUER` | `<host scheme>://<host domains[0]>` | Expected `iss`; also the base of `ISSUER + "/-/token"` (§8). |
 | `JWKS_URL` | `http://<host>.<host-ns>.svc.cluster.local:8090/.well-known/jwks.json` | JWT verification keys (in-cluster, no egress needed). |
-| `PKS_URL` | `…:8090/.well-known/pks.json` | PASETO public keys. Still injected, but unused: functions do not verify API tokens (§5.2). |
-| `PASETO_TOKEN_PREFIX` | host white-label prefix, or empty | Still injected, but unused (§5.2). |
+| `FUNCTION_BASEPATH` | `spec.api.basePath` | **Required by a secured function:** the function grant is `functions:<FUNCTION_BASEPATH>:read` (§6.2). Empty, or containing `:`, the function exits at startup. Read once at startup: a `basePath` change takes effect at the next redeploy. Requests already carry the full path (§6.1). |
+| `PKS_URL` | `…:8090/.well-known/pks.json` | PASETO public keys. Injected, but unused: functions do not verify API tokens (§5.2). |
+| `PASETO_TOKEN_PREFIX` | host white-label prefix, or empty | Injected, but unused (§5.2). |
 | `FUNCTION_NAME`, `FUNCTION_NAMESPACE`, `FUNCTION_HOST` | identity | informational |
-| `FUNCTION_BASEPATH` | `spec.api.basePath` | informational. Requests already carry the full path (§6.1). |
 | `FUNCTION_GENERATION` | `metadata.generation` | Changes on every spec edit, which forces a new Knative Revision. |
 | `FUNCTION_IMAGE` | the deployed image reference | informational |
 
 Knative also injects `PORT`, `K_SERVICE`, `K_CONFIGURATION` and `K_REVISION`.
 
 Deployer plumbing may also appear in the container env (`FUNCTION_SERVICE_ACCOUNT_NAME`,
-`FUNCTION_TOLERATIONS`, `FUNCTION_NODE_SELECTOR`). These are **not** part of the contract,
-and functions MUST NOT depend on them.
+`FUNCTION_TOLERATIONS`, `FUNCTION_NODE_SELECTOR`, `FUNCTION_INTERNAL`). These are **not**
+part of the contract, and functions MUST NOT depend on them.
 
 ### 4.2 Supplied by the author through `spec.env`
 
 `spec.env` is forwarded verbatim, keeping `valueFrom.secretKeyRef` so secrets resolve at
 the runtime pod. Generated servers read these optional knobs:
 
-| Var | Default | Meaning |
-|---|---|---|
-| `ANONYMOUS_ENTITLEMENTS` | empty | Passed to fngogen's entitlements checker. It does **not** open an operation to callers with no token: that is declared in `spec.api` (§6.2). The host's anonymous set is never injected. |
-| `SHUTDOWN_GRACE_SECONDS` | `20` | §3 |
-| `DEBUG` | `false` | Verbose claim and requirement logging. |
+| Var | Default | Range | Meaning |
+|---|---|---|---|
+| `CLOCK_SKEW_SECONDS` | `30` | 0–300 | Leeway on `exp`, `nbf` and `iat` (§5.1). Out of range: logged, default used. |
+| `SHUTDOWN_GRACE_SECONDS` | `20` | 0–300 | §3. Out of range: logged, default used. |
+| `DEBUG` | `false` | | Logs claim names and binding keys, never values. |
+
+`ANONYMOUS_ENTITLEMENTS` is **not read**. A function applies no anonymous entitlement set:
+anonymous access is declared in `spec.api` (§6.2).
 
 Volumes, `serviceAccountName`, tolerations and node selectors come from the matching
 `spec` fields.
@@ -143,45 +150,66 @@ Volumes, `serviceAccountName`, tolerations and node selectors come from the matc
 ### 5.1 Function Access Token (FAT)
 
 When the caller is authenticated, the host replaces `Authorization` with
-`Bearer <FAT>`. When the caller is anonymous, the host **removes** `Authorization`.
+`Bearer <FAT>`. When the caller is anonymous, the host **removes** `Authorization`. If the
+host fails to mint a FAT, it never forwards the caller's own `Authorization`.
 
 The FAT is a JWT (host-manager `internal/sign`):
 
-- **Signature:** `RS256` or `ES256`, depending on the host key pair, with a `kid` resolvable at `JWKS_URL`.
+- **Signature:** a public-key algorithm (`RS256` or `ES256` from the host key pair), with a
+  `kid` resolvable at `JWKS_URL`.
+- **Lifetime:** 5 minutes, or the host's `TokenTTL` where that is shorter. The same
+  lifetime applies to tokens from token exchange and `client_credentials` for a function
+  (§8). The proxy caches a FAT and reissues it before expiry.
 - **Required claims:**
-  - `sub`: non-empty; the host refuses to mint a FAT without one
+  - `sub`: non-blank; the host refuses to mint a FAT without one
   - `iss` = `ISSUER`
   - `aud` = `[AUDIENCE]`
-  - `exp`: lifetime 5 minutes; the host caches tokens and reissues one when about 30s remain.
+  - `exp`, `iat`
 - **Optional claims**, when present on the caller:
   - `entitlements` (compacted)
-  - `roles`, `scope`, `scp`
-  - `auth_method`, `email`, `email_verified`, `idp`, `grant_type`, `act`
+  - `roles`, `scope`, `scp`, `client_id` (on client tokens)
+  - `auth_method`, `email`, `email_verified`, `idp`, `grant_type`, `act` (a nested
+    RFC 8693 actor chain on exchanged tokens)
   - standard OIDC profile claims
+  - host markers, e.g. `kdx_attenuated` on a FAT minted for a credential narrower than
+    its subject. These are reserved: `claimMappings` cannot write them.
 - **claimMappings output:** whatever the host's and the function's `claimMappings` produce (CEL rules run at mint).
 
 A function MUST verify the FAT as follows:
 
-1. The signature verifies against `JWKS_URL`, refreshed periodically (reference: 15 minutes) and on an unknown `kid`.
+1. The signature verifies against `JWKS_URL` with a public-key algorithm the key allows
+   (RS*, PS*, ES*, EdDSA). `none` and HMAC are refused.
 2. `aud` contains `AUDIENCE`.
 3. `iss` equals `ISSUER`.
-4. `exp` is **present** and not past. Libraries that treat `exp` as optional (golang-jwt, jose) MUST be configured to require it.
-5. `sub` is a non-empty string.
+4. `exp` is **present** and not past. `nbf`, if present, is not in the future. `iat` is not
+   in the future. Each allows `CLOCK_SKEW_SECONDS` of leeway. Libraries that treat `exp` as
+   optional (golang-jwt, jose) MUST be configured to require it.
+5. `sub` is a non-blank string.
+
+A token failing any step is **invalid**: 401 (§7.1), on every operation that verifies a
+token.
 
 The FAT is a generated function's **only** credential, and its `entitlements` claim is the
-function's **only** authority. A missing or `null` `entitlements` claim is an empty list,
-not an error. The other claims are context for the handler, never authority. In particular,
-**`scp` grants nothing even though the FAT carries it**, and neither do `scope` or `scopes`.
+function's **only** authority.
+- **Empty entitlements.** An `entitlements` claim that is absent, `null` or `[]` means the
+  caller holds no entitlement. That is the gate's anonymous caller (§6.2).
+- **No other authority.** The other claims are context for the handler. **`scp` grants
+  nothing even though the FAT carries it**, and neither do `scope` or `scopes`.
 
 ### 5.2 Credentials a function does not accept
 
-A generated function verifies nothing but the FAT in `Authorization: Bearer`. It ignores a
-PASETO API token, the `X-API-TOKEN` cookie or header, and the `api_token` query parameter,
-even though the host forwards them unchanged.
+A generated function verifies nothing but the FAT in `Authorization: Bearer`. It never sees
+an API token: the host strips the `X-API-TOKEN` cookie and header and the `api_token` query
+parameter from every proxied request, because an API token is a host-audience credential the
+function could replay as the caller.
 
-API tokens are still honored, by the **host**. For a request carrying one, the host resolves
-the token's subject and mints a FAT, and the function authorizes that FAT like any other
-(kdex-tech/fngogen#18).
+API tokens are still honored, by the **host** (the PAT bridge), which resolves the token's
+subject and mints a FAT that the function authorizes like any other:
+- **Sent as `Authorization: Bearer`:** bridged on every secured function.
+- **Sent in the `X-API-TOKEN` cookie or header or the `api_token` query:** bridged only where
+  the spec declares the matching `apiKey*` alternative (§6.2).
+
+(kdex-tech/fngogen#18, kdex-tech/host-manager#331.)
 
 ## 6. Requests
 
@@ -189,48 +217,79 @@ the token's subject and mints a FAT, and the function authorizes that FAT like a
 
 - **Paths.** The function receives the **full** request path, including `basePath`. The
   host does not strip it for image-backed functions; it does for `spec.backend` Services,
-  which are out of scope here. The query string is forwarded byte-for-byte.
+  which are out of scope here. The query string is forwarded byte-for-byte, except that the
+  `api_token` parameter is removed.
 - **Host header.** `Host` is the function's Knative host.
 - **Proxy headers.** The host sets `X-Kdex-Forwarded: true` and the `X-Forwarded-*` chain.
-- **Routing table.** Only operations in `spec.api` are routed to the function. The host
-  never sends other paths under `basePath`.
+  It strips every cookie and the `X-API-TOKEN` header.
+- **Routing table.** Only operations in `spec.api` reach the function. An undeclared path
+  under `basePath` is answered 404, and an undeclared method on a declared path 405, by the
+  host.
 - **`internal: true` functions** are not routed by the host at all. In-cluster callers
-  call `AUDIENCE` directly with a token addressed to it (§8).
+  reach them at `AUDIENCE` with a `client_credentials` token (§8). An internal function is
+  never a token-exchange target.
 
 ### 6.2 Authorization: host gate then function check
 
-Before proxying, the host binds placeholders (§6.3) and verifies the caller's entitlements
-against the operation's requirements. **The host honors every scheme `spec.api` declares**
-(`bearer`, `oauth2`, `oidc`/openIdConnect, `apiKeyCookie`/`Header`/`Query`), and the published
-`/-/openapi` keeps them all.
+Before proxying, the host's gate:
+1. requires the **function grant**, `functions:<basePath>:read`, on every request whatever
+   the method;
+2. binds placeholders (§6.3);
+3. verifies the operation's requirements.
 
-The function MUST still verify, because `internal` functions and in-cluster callers bypass
-the host (§8). It treats every scheme the same way:
+The function MUST still verify, because `internal` functions and token-exchange or
+`client_credentials` callers reach it without the proxy (§8). The function makes the same
+decision as the gate on every request.
 
-1. An operation's `security` is a list of **alternatives**, OR'd. They are never merged into
-   one list.
-2. A non-empty alternative is satisfied when the FAT's `entitlements` hold **every**
-   requirement string the alternative lists, across all of its schemes. Whether a string was
-   declared under `bearer`, `oauth2`, `oidc` or an `apiKey*` scheme makes no difference.
-3. Requirements are bound first (§6.3), then verified with the `kdex-tech/entitlements`
-   checker for the function's language. Every port implements the same semantics
-   (`entitlements/SPEC.md`); generated functions need entitlements v0.7.0 or later.
+**What each scheme means** (kdex-tech/fngogen#25):
+
+| Scheme in an alternative | Host gate | Function |
+|---|---|---|
+| `bearer` | checks the strings against the caller's entitlements | checks the strings against the FAT's `entitlements` |
+| `oauth2` | the same strings, satisfiable only by API-key (PAT-bridge) callers; also publishes RFC 9728 metadata | exactly like `bearer` |
+| `apiKeyCookie` / `apiKeyHeader` / `apiKeyQuery` | a marker, "this function accepts API keys", that turns on the PAT bridge; an alternative holding one is never satisfied at the gate | the alternative is dropped |
+| `oidc` / `openIdConnect` | — | — (refused at admission and generation) |
+
+**Admission** (nexus-manager) **and generation both refuse**, naming the operation and the
+alternative:
+- any `oidc` or `openIdConnect` scheme;
+- any scheme name outside `bearer`, `oauth2`, `apiKeyCookie`, `apiKeyHeader`,
+  `apiKeyQuery` (e.g. `Bearer`, `basic`, a typo);
+- an operation whose every alternative holds an `apiKey*` scheme (and no `{}`);
+- an alternative that mixes an `apiKey*` scheme with `bearer` or `oauth2`.
+
+Declare API keys as their own alternatives:
+`[{bearer: [x]}, {apiKeyHeader: [x]}, {apiKeyQuery: [x]}]`.
+
+**The function's decision**, for an operation that verifies a token:
+
+1. **The token.** It must be valid (§5.1), else 401.
+2. **The function grant.** It is checked once, before the alternatives, and matched as the
+   gate matches it:
+   - `functions:read`, `functions:*:read` and `functions:<basePath>:all` all hold it;
+     `functions:<basePath>:write` does not.
+   - A token holding entitlements but not the grant gets 403, even on an operation that
+     also has `{}`.
+   - A token holding **no** entitlement is the gate's anonymous caller: it passes the
+     gate on the host's anonymous set, which the function does not have. It satisfies
+     only `{}` (admitted as anonymous there) and gets 403 elsewhere.
+3. **The alternatives.** An operation's `security` is a list of **alternatives**, OR'd and
+   never merged. A non-empty alternative (after dropping `apiKey*` ones) is satisfied when
+   the FAT's `entitlements` hold **every** requirement string it lists across its `bearer`
+   and `oauth2` schemes, bound first (§6.3).
+   - `{bearer: []}` needs a token holding at least one entitlement, as at the gate.
+   - Verification uses the `kdex-tech/entitlements` checker for the function's language
+     (`entitlements/SPEC.md`, v0.7.0 or later).
 4. **Anonymous access must be declared.**
-   - `security: []`: no auth at all.
-   - An empty alternative `{}`: optional auth. A caller with no token is admitted. A valid
-     FAT populates the handler's claims when it satisfies one of the other alternatives;
-     one that satisfies none falls through to `{}` and is admitted without claims.
+   - `security: []` or `security: [{}]`: the operation verifies no token. Any token
+     presented is ignored, and the call is anonymous.
+   - `[{}, {...}]`: optional auth. No token: admitted as anonymous. A valid token with the
+     grant that satisfies no other alternative: admitted through `{}`, signed in but not
+     entitled. An invalid token: still 401.
 
-   The function does not apply the host's anonymous set to operation requirements.
-5. An invalid token (signature, `aud`, `iss`, `exp`) is always refused, even on an
-   operation that has `{}`.
-
-The reference implementation is fngogen's `--prepare` step. It rewrites each non-empty
-alternative to `{bearer: [<union of its strings>]}`, leaves `{}` alone, and reduces
-`components.securitySchemes` to `bearer`. The generated code then authorizes from its own
-per-operation table of the original alternatives, not from ogen's roles, because ogen merges
-same-scheme alternatives. The rewrite is internal to codegen; the host gate and `/-/openapi`
-never see it.
+Handlers can tell these cases apart: claims of a token that **admitted** the call (entitled)
+are separate from claims of any token that merely **verified** (signed in). In Go these are
+`UserContextKey` and `VerifiedTokenContextKey`. Never authorize on the verified-only claims.
 
 ### 6.3 Placeholder binding
 
@@ -252,13 +311,22 @@ Generators SHOULD warn at generation time about a malformed declaration.
 
 ### 7.1 Status codes
 
-The function returns the codes its `spec.api` declares. For authorization failures it
-SHOULD use 401 when no valid credential was presented and 403 when the entitlements do not
-match. The host's own denial contract is authoritative for external callers
-(host-manager `docs/superpowers/specs/2026-08-28-denial-contract-design.md`).
+Security failures get exactly these answers, whatever the operation's own `responses`
+declare (an author's error handler or shared `default` response MUST NOT override them):
 
-Today fngogen answers 401 for every security failure (through ogen), while fnnodejsgen
-answers 401 for a missing or invalid token and 403 for an entitlements mismatch.
+| Request | Answer |
+|---|---|
+| No token where one is required, or an invalid or expired token | 401 `{"error_message":"unauthorized"}` |
+| A valid token holding entitlements but not the function grant | 403 `{"error_message":"forbidden"}` |
+| A valid token that satisfies none of the operation's alternatives (no `{}`) | 403 `{"error_message":"forbidden"}` |
+| A token, while the host's JWKS has not loaded | 503 with `Retry-After` (1–30s) |
+
+- **Why a 401 was refused** goes to the function's log, not the body.
+- **401 vs 403.** Clients re-authenticate on 401; on 403 re-authenticating won't help.
+- **External callers.** The host's own denial contract is authoritative for them
+  (host-manager `docs/superpowers/specs/2026-08-28-denial-contract-design.md`).
+
+Otherwise the function returns the codes its `spec.api` declares.
 
 ### 7.2 Cookies and grant invalidation
 
@@ -272,26 +340,53 @@ answers 401 for a missing or invalid token and 403 for an entitlements mismatch.
 
 An operation whose response media type is `text/event-stream` MUST be served so that each
 event is flushed as it is written. The handler MUST stop when the client disconnects or
-the function starts draining (§3).
+the function starts draining (§3). In Go, flush and hijack through
+`http.NewResponseController(w)`, not by type-asserting the writer.
 
 ## 8. Calling other functions
 
-To call another function in-cluster, a handler exchanges its inbound FAT (RFC 8693) by POSTing to
-`ISSUER + "/-/token"` (`application/x-www-form-urlencoded`) with:
+Two paths mint a token addressed to a function without the proxy. Both name the target by
+**`resource` = its `basePath`** (or issuer + `basePath`), and the host maps that to the
+target's current `AUDIENCE`.
+- **Never the URL.** A caller MUST NOT hard-code the target's address. A `basePath` is
+  stable, the address is not (it changes with the namespace or, locally, on every restart).
+- **Same checks either way.** Both mints check the target's function grant against the
+  token's entitlements, as the gate would, and refuse what the gate would refuse (§6.2).
+
+**Token exchange (function to function).** A handler holding a caller's FAT exchanges it
+(RFC 8693) by POSTing to `ISSUER + "/-/token"` (`application/x-www-form-urlencoded`), with
+no client credentials:
 
 ```
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 subject_token=<inbound FAT>
 subject_token_type=urn:ietf:params:oauth:token-type:access_token
-resource=<target function AUDIENCE>
+resource=<target basePath>
 ```
 
-A 200 response carries `access_token` (a FAT for the target) and `expires_in`. Generated
-servers SHOULD expose the raw inbound token to handlers and SHOULD ship an exchange helper
-(reference: fngogen `runtime/kdexauth`).
+- **The answer.** A 200 carries `access_token` (a FAT for the target, with the caller's
+  re-resolved entitlements and a nested `act` chain) and `expires_in`. The token never
+  outlives the source FAT.
+- **What is refused:**
+  - an unknown resource, a missing grant, or a caller outside the target's allowlist, all
+    with the same `400 invalid_target`, so a refusal reveals no function;
+  - an `internal` target;
+  - a source FAT marked `kdx_attenuated` (minted for a capability or another credential
+    narrower than its subject).
+- **The target's allowlist.** A target's `spec.tokenExchange.from` limits which functions,
+  in its namespace, may exchange into it:
+  - unset: any function may;
+  - `{}` or `from: []`: none may;
+  - a listed function that isn't Ready admits nothing.
 
-**Direct in-cluster calls** with no inbound FAT (troubleshooting, load tests) use a
-confidential client whose `allowed-resources` names the target's `basePath`:
+  The host knows the caller only by its FAT's audience, so functions sharing one backend
+  Service share an allowlist entry.
+- **Generator support.** Generated servers SHOULD expose the raw inbound token to handlers
+  and SHOULD ship an exchange helper (reference: fngogen `runtime/kdexauth`).
+
+**Direct in-cluster calls** with no inbound FAT (troubleshooting, load tests, one service
+calling another) use a confidential client whose `allowed-resources` names the target's
+`basePath`:
 
 ```
 POST ISSUER/-/token
@@ -299,7 +394,9 @@ grant_type=client_credentials&resource=<target basePath>
 ```
 
 This yields a JWT with `aud` = the target's address and the **client's own** role-resolved
-`entitlements`, which the target authorizes like any FAT.
+`entitlements`, which the target authorizes like any FAT. The client therefore needs the
+target's function grant. `tokenExchange.from` does not apply here, and `internal` targets
+are reachable.
 - **Verified** on dev 2026-11-01 against knowdb: resource token → 200, host-audience token
   → 401, no token → 403.
 - **Recipe:** infra `tools/knowdb-search-loadtest/get-token.sh knowdb-loadtest dev /api/v1/search`.
@@ -314,8 +411,8 @@ to `spec.api`.
    equivalent) with exactly one method per `operationId`. Parameter and result types come
    from the document's schemas.
 3. **Generated vs. authored files.**
-   - All security (§5), binding (§6.3), routing, validation and lifecycle (§3) code goes in
-     files the generator **overwrites** on every run.
+   - All security (§5, §6), binding (§6.3), routing, validation and lifecycle (§3) code
+     goes in files the generator **overwrites** on every run.
    - Author code lives only in files the generator **never overwrites**: the operation
      implementation, plus optional seams for server options and middleware.
 4. **Drift is a compile error.** After a regeneration that adds, removes or retypes an
@@ -323,15 +420,19 @@ to `spec.api`.
    with `var _ api.Handler = (*customHandler)(nil)`; TypeScript with a typed
    `const service: Service`.
 5. **Default stubs.** A fresh scaffold MUST build and run, with every operation returning
-   "not implemented" (501).
-6. **Pinned toolchain.** The output depends only on the generator version and the input
-   document. Generators MUST NOT resolve floating versions (`@latest`) at generation time
-   (kdex-tech/fngogen#16).
-7. **Build metadata.** The generator emits what a CNB/kpack build needs (`project.toml`)
+   "not implemented" (501). Stubs MUST NOT print claims.
+6. **Pinned toolchain, offline.** The output depends only on the generator version and the
+   input document. Generators MUST NOT resolve floating versions (`@latest`) and SHOULD
+   generate offline. The function's runtime libraries are the versions the generator was
+   built with (kdex-tech/fngogen#16, #20).
+7. **Fail closed at generation.** A generation that would not build, or that declares
+   security §6.2 refuses, fails. So does an author seam that would replace the generated
+   security error handling.
+8. **Build metadata.** The generator emits what a CNB/kpack build needs (`project.toml`)
    and SHOULD also emit a plain container build path, so the same tree builds on a laptop.
-8. **Wrap, don't replace.** Seams that let authors customise the server MUST NOT be able to
-   silently drop the security or binding wrappers, or MUST fail closed when they do
-   (fngogen fails closed if the binding wrapper is missing).
+9. **Wrap, don't replace.** Seams that let authors customise the server MUST NOT be able to
+   silently drop the security or binding wrappers, or MUST fail closed when they do.
+10. **Conformance.** Every backend MUST pass the conformance suite (§11).
 
 ### 9.1 *Proposed:* tying the image to its contract
 
@@ -345,32 +446,39 @@ deployed with. Proposed:
 
 ## 10. Known gaps and open questions
 
-1. ~~**`scopes` claim.**~~ Resolved in fngogen and fnnodejsgen by FAT-only security
-   (kdex-tech/fngogen#18): every scheme authorizes on `entitlements` (§6.2).
-2. ~~**PAT audience at the function.**~~ No longer applies: functions do not verify PATs
-   (§5.2).
-3. **Bypass paths skip the identity check.** The host gate also requires
-   `functions:<basePath>:read`. A caller arriving by token exchange or `client_credentials`
-   reaches the function without the gate, and the function does not add that check. Whether
-   it should is open (fngogen#18 design, "calls made by the designer").
-4. **Logs and metrics.** No defined log format, trace propagation or metrics endpoint.
-5. **Readiness.** There is no readiness endpoint, so a function that is listening but
-   cannot reach JWKS is still routed.
+1. **Logs and metrics.** No defined log format, trace propagation or metrics endpoint.
+2. **Readiness.** No readiness endpoint. A function whose JWKS hasn't loaded is routed and
+   answers 503 to token-bearing calls (§3), rather than being held out of rotation.
+3. **Revoked keys during a host outage.** Once keys have loaded, a failed refresh keeps
+   them, so a key the host revoked stays trusted until a refresh succeeds. A just-rotated
+   key can get 401 for up to a minute (the unknown-`kid` fetch limit).
+4. **`basePath` changes.** The function reads `FUNCTION_BASEPATH` at startup. Until its next
+   redeploy, it and the gate (which reads the live value) can disagree on the function grant.
 
-## 11. Generator conformance (as of this draft)
+Resolved since v0.1, for the record:
+- the `scopes` claim and the PAT audience at the function (FAT-only, kdex-tech/fngogen#18);
+- bypass paths skipping the function grant: both mints check it (host-manager#332) and so
+  do generated functions (fngogen#34);
+- the target-audience question for exchange: `resource` is the `basePath` (§8).
 
-| Requirement | fngogen (Go, ogen) | fnnodejsgen (TS, Fastify) v0.2.0 |
-|---|---|---|
-| §3 `PORT` default 8080 | ✅ | ✅ |
-| §3 SIGTERM drain with `SHUTDOWN_GRACE_SECONDS` | ✅ | ⚠️ closes on SIGTERM, no grace bound |
-| §3 JWKS startup backoff | ✅ | ❌ |
-| §5.1 `exp` required | ✅ (fngogen#13) | ✅ (`requiredClaims: ["exp"]`) |
-| §5.1/§5.2 FAT-only, authority is `entitlements` | ✅ (fngogen#18) | ✅ (fngogen#18) |
-| §6.2 alternatives OR'd, `{}` optional auth | ✅ | ✅ |
-| §6.3 `x-entitlement-binding` | ✅ (fngogen#15) | ❌ placeholders verified unbound (fnnodejsgen#3) |
-| §7.3 SSE streaming | ✅ (fngogen#9) | ❌ |
-| §8 exchange helper / raw token access | ✅ `runtime/kdexauth` | ❌ |
-| §9.2 one stub per operation, drift is a compile error | ✅ | ✅ |
-| §9.6 pinned toolchain | ❌ ogen `@latest` in `entry-point.sh` (fngogen#16); ✅ ogen v1.22.0 as a library in `fngogen local` (fngogen#17) | ✅ npm semver ranges + lockfile |
-| §2.1 client-side one-off document | ✅ `fngogen build-spec` (via `kdex.dev/crds/openapi`, fngogen#17) | ❌ expects the document as input |
-| entitlements library | ≥ v0.7.0 floor | ≥ v0.7.0 floor |
+## 11. Conformance
+
+The **executable** form of §3 and §5–§7 is fngogen's HTTP-level conformance suite
+(`conformance/`, run by `make conformance`; see fngogen `docs/conformance.md`).
+- **What it does.** One probe matrix, written as data (`conformance/cases/*.json`), runs
+  against a generated function server over HTTP for every language backend. A behaviour
+  difference fails CI.
+- **What it covers:**
+  - security alternatives, `{}` / `[]`, the apiKey and oauth2 mirrors, the function grant;
+  - 401/403/503 and their bodies, placeholder binding;
+  - JWKS loading, rotation and hardening, clock skew, blank `sub`;
+  - that no claim value or token reaches the logs.
+- **This spec and the suite.** Where they disagree, the suite reflects what ships, and the
+  disagreement is a bug in one of them.
+
+Backend status (2026-12-24):
+
+| Backend | Status |
+|---|---|
+| Go (fngogen 0.8.x) | passes the suite |
+| nodejs | fnnodejsgen 0.2.0 predates 0.8.0 and the function grant. It is being ported into fngen as a backend over the shared core (kdex-tech/fngogen#33 phase 3), where it joins the suite. |
