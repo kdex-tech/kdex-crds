@@ -1,6 +1,6 @@
 # KDexFunction Runtime Contract
 
-**Status:** Draft v0.2 (2026-12-24). Describes current behaviour: fngogen 0.8.0 with the function-grant check (kdex-tech/fngogen#34) and host-manager v0.41. The sections marked *Proposed* do not exist yet.
+**Status:** Draft v0.2 (2026-12-24). Describes current behaviour: fngogen v0.9.0 (the 0.8.0 security model plus the function-grant check, kdex-tech/fngogen#34) and host-manager v0.41. The sections marked *Proposed* do not exist yet.
 
 This document defines what a function image must do to serve a `KDexFunction` with
 `spec.origin.executable` or `spec.origin.source`, and what the platform guarantees in return.
@@ -480,5 +480,5 @@ Backend status (2026-12-24):
 
 | Backend | Status |
 |---|---|
-| Go (fngogen 0.8.x) | passes the suite |
+| Go (fngogen v0.9.x) | passes the suite |
 | nodejs | fnnodejsgen 0.2.0 predates 0.8.0 and the function grant. It is being ported into fngen as a backend over the shared core (kdex-tech/fngogen#33 phase 3), where it joins the suite. |
