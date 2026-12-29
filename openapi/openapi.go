@@ -40,7 +40,25 @@ type Builder struct {
 	TypesToInclude  []PathType
 }
 
-func (b *Builder) BuildOneOff(serverUrl string, fn *kdexv1alpha1.KDexFunction) *openapi.T {
+// BuildOneOff renders the one-off document of a single KDexFunction: its
+// spec.api plus the security schemes its operations name, the standard
+// responses and serverUrl as the only server. It is the generator input of
+// FUNCTION_CONTRACT.md §2.1, and its output is deterministic for a given
+// Builder, serverUrl and function.
+//
+// It refuses (nil document, non-nil error) a spec.api the document cannot
+// represent faithfully, reporting every problem:
+//   - two spec.api.paths keys that normalise to the same OpenAPI path ("/x" and
+//     "/x/", "/x/{$}" and "/x", "/x/{p...}" and "/x/{p}"), naming both keys,
+//     sorted;
+//   - an operation, path parameter or schema whose raw JSON fails to decode or
+//     decodes to nothing (e.g. `null`, or `{}` for an operation), naming the
+//     path and method, the parameter index, or the schema name.
+func (b *Builder) BuildOneOff(serverUrl string, fn *kdexv1alpha1.KDexFunction) (*openapi.T, error) {
+	if err := validateOneOffAPI(&fn.Spec.API); err != nil {
+		return nil, err
+	}
+
 	api := FromKDexAPI(&fn.Spec.API)
 	info := PathInfo{
 		API:  *api,
@@ -50,9 +68,20 @@ func (b *Builder) BuildOneOff(serverUrl string, fn *kdexv1alpha1.KDexFunction) *
 		fn.Spec.API.BasePath: info,
 	}
 
-	return b.buildOpenAPI(serverUrl, fn.Name, paths, Filter{}, true)
+	return b.buildOpenAPI(serverUrl, fn.Name, paths, Filter{}, true), nil
 }
 
+// BuildOpenAPI renders the host catalog served at /-/openapi: every path in
+// paths whose type is in b.TypesToInclude and that matches filter, with every
+// host security scheme and a document-level security list.
+//
+// Unlike BuildOneOff it never fails, so one bad function cannot take down the
+// host catalog, and its output is deterministic. Base paths and their path
+// keys are visited in sorted order. When two source keys normalise to the
+// same OpenAPI path, the first visited (the lexically smaller base path, then
+// the lexically smaller key) wins and the other's operations are dropped. A
+// schema name already taken by an earlier base path is renamed
+// "<name>:conflict:<8 hex digits of sha256(base path)>".
 func (b *Builder) BuildOpenAPI(
 	serverUrl string,
 	name string,
@@ -111,6 +140,15 @@ func (b *Builder) buildOpenAPI(
 			curItem := pathInfo.API.Paths[curPatternPath]
 			openapiPath := toOpenAPIPath(curPatternPath)
 			if openapiPath == "" {
+				continue
+			}
+
+			// Two source keys can normalise to one OpenAPI path ("/x" and
+			// "/x/"). Keys are visited sorted, so the first one set -- the
+			// lexically smaller -- wins and the other's operations are
+			// dropped. BuildOneOff refuses such a function before it gets
+			// here; the catalog keeps the host's other routes instead.
+			if doc.Paths.Value(openapiPath) != nil {
 				continue
 			}
 

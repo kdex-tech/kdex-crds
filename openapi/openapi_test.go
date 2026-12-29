@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	openapi "github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
 	kdexv1alpha1 "kdex.dev/crds/api/v1alpha1"
 	"sigs.k8s.io/yaml"
 )
@@ -67,7 +69,9 @@ func TestBuildOneOffByteIdentical(t *testing.T) {
 			var fn kdexv1alpha1.KDexFunction
 			require.NoError(t, yaml.Unmarshal(crBytes, &fn))
 
-			got, err := json.MarshalIndent(NewOneOffBuilder().BuildOneOff(serverURL, &fn), "", "  ")
+			doc, err := NewOneOffBuilder().BuildOneOff(serverURL, &fn)
+			require.NoError(t, err)
+			got, err := json.MarshalIndent(doc, "", "  ")
 			require.NoError(t, err)
 			got = append(got, '\n')
 
@@ -92,7 +96,8 @@ func TestBuildOneOffEmitsOnlyReferencedSchemes(t *testing.T) {
 	})
 	fn.Spec.API.Paths = map[string]kdexv1alpha1.PathItem{"/v1/fn/thing": item}
 
-	doc := NewOneOffBuilder().BuildOneOff("http://test", fn)
+	doc, err := NewOneOffBuilder().BuildOneOff("http://test", fn)
+	require.NoError(t, err)
 
 	assert.Equal(t, []string{"apiKeyHeader"}, slices.Collect(maps.Keys(doc.Components.SecuritySchemes)))
 	assert.NotNil(t, doc.Components.Responses["Unauthorized"])
@@ -118,7 +123,8 @@ func TestBuildOneOffRegistersScopelessSchemes(t *testing.T) {
 	})
 	fn.Spec.API.Paths = map[string]kdexv1alpha1.PathItem{"/v1/fn/thing": item}
 
-	doc := NewOneOffBuilder().BuildOneOff("http://test", fn)
+	doc, err := NewOneOffBuilder().BuildOneOff("http://test", fn)
+	require.NoError(t, err)
 
 	assert.Equal(t, []string{"apiKeyHeader", "bearer"}, slices.Sorted(maps.Keys(doc.Components.SecuritySchemes)))
 	assert.NotNil(t, doc.Components.Responses["Unauthorized"])
@@ -139,7 +145,9 @@ func TestBuildOneOffDeterministic(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(crBytes, &fn))
 
 	build := func() string {
-		got, err := json.MarshalIndent(NewOneOffBuilder().BuildOneOff(serverURL, &fn), "", "  ")
+		doc, err := NewOneOffBuilder().BuildOneOff(serverURL, &fn)
+		require.NoError(t, err)
+		got, err := json.MarshalIndent(doc, "", "  ")
 		require.NoError(t, err)
 		return string(got) + "\n"
 	}
@@ -175,6 +183,136 @@ func TestBuildOpenAPISchemaConflictKeyIsDeterministic(t *testing.T) {
 		assert.Equal(t, "a", doc.Components.Schemas["Thing"].Value.Description)
 		assert.Equal(t, "b", doc.Components.Schemas[wantKey].Value.Description)
 	}
+}
+
+// rawFn is a function whose spec.api is given as raw JSON, the way a CR
+// reaches the builder.
+func rawFn(paths map[string]kdexv1alpha1.PathItem, schemas map[string]string) *kdexv1alpha1.KDexFunction {
+	fn := &kdexv1alpha1.KDexFunction{}
+	fn.Name = "fn"
+	fn.Spec.API.BasePath = "/v1/fn"
+	fn.Spec.API.Paths = paths
+	for name, raw := range schemas {
+		if fn.Spec.API.Schemas == nil {
+			fn.Spec.API.Schemas = map[string]runtime.RawExtension{}
+		}
+		fn.Spec.API.Schemas[name] = runtime.RawExtension{Raw: []byte(raw)}
+	}
+	return fn
+}
+
+func rawOp(raw string) *runtime.RawExtension {
+	return &runtime.RawExtension{Raw: []byte(raw)}
+}
+
+const okOp = `{"operationId":"op","responses":{"200":{"description":"OK"}}}`
+
+// Two keys that normalise to one OpenAPI path would silently lose one key's
+// operations, so the one-off builder refuses them, naming both keys sorted.
+func TestBuildOneOffRefusesCollidingPaths(t *testing.T) {
+	for name, keys := range map[string][2]string{
+		"trailing slash": {"/v1/fn/x/", "/v1/fn/x"},
+		"end anchor":     {"/v1/fn/x/{$}", "/v1/fn/x"},
+		"wildcard":       {"/v1/fn/x/{rest...}", "/v1/fn/x/{rest}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fn := rawFn(map[string]kdexv1alpha1.PathItem{
+				keys[0]: {Get: rawOp(okOp)},
+				keys[1]: {Post: rawOp(okOp)},
+			}, nil)
+
+			doc, err := NewOneOffBuilder().BuildOneOff("http://test", fn)
+
+			require.Error(t, err)
+			assert.Nil(t, doc)
+			sorted := slices.Sorted(slices.Values(keys[:]))
+			assert.Contains(t, err.Error(), fmt.Sprintf("spec.api.paths keys %q and %q", sorted[0], sorted[1]))
+		})
+	}
+}
+
+// The catalog must not fail the host for one bad function: on a collision the
+// lexically smaller source key wins, on every build.
+func TestBuildOpenAPICollisionSmallerKeyWins(t *testing.T) {
+	api := FromKDexAPI(&rawFn(map[string]kdexv1alpha1.PathItem{
+		"/v1/fn/x/": {Get: rawOp(`{"operationId":"withSlash","responses":{"200":{"description":"OK"}}}`)},
+		"/v1/fn/x":  {Get: rawOp(`{"operationId":"noSlash","responses":{"200":{"description":"OK"}}}`)},
+	}, nil).Spec.API)
+	paths := map[string]PathInfo{"/v1/fn": {API: *api, Type: FunctionPathType}}
+	b := Builder{TypesToInclude: AllPathTypes}
+
+	for range 50 {
+		doc := b.BuildOpenAPI("http://test", "host", paths, Filter{})
+		require.Equal(t, 1, doc.Paths.Len())
+		assert.Equal(t, "noSlash", doc.Paths.Value("/v1/fn/x").Get.OperationID)
+	}
+}
+
+// Raw JSON that fails to decode, or decodes to nothing, must not become a
+// silently emptied operation or schema in generator input.
+func TestBuildOneOffRefusesMalformedRaw(t *testing.T) {
+	tests := []struct {
+		name    string
+		fn      *kdexv1alpha1.KDexFunction
+		wantErr string
+	}{
+		{
+			name: "operation that fails to decode",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(`{"responses": 5, "operationId":"x"}`)},
+			}, nil),
+			wantErr: `spec.api.paths["/v1/fn/x"].get: malformed operation`,
+		},
+		{
+			name: "operation that decodes to nothing",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp), Delete: rawOp(`{}`)},
+			}, nil),
+			wantErr: `spec.api.paths["/v1/fn/x"].delete: empty operation`,
+		},
+		{
+			name: "parameter that fails to decode",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp), Parameters: []runtime.RawExtension{{Raw: []byte(`{"in": 5}`)}}},
+			}, nil),
+			wantErr: `spec.api.paths["/v1/fn/x"].parameters[0]: malformed parameter`,
+		},
+		{
+			name: "schema that fails to decode",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp)},
+			}, map[string]string{"S": `[1]`}),
+			wantErr: `spec.api.schemas["S"]: malformed schema`,
+		},
+		{
+			name: "schema that decodes to nothing",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp)},
+			}, map[string]string{"S": `null`}),
+			wantErr: `spec.api.schemas["S"]: empty schema`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := NewOneOffBuilder().BuildOneOff("http://test", tt.fn)
+
+			require.Error(t, err)
+			assert.Nil(t, doc)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+// An empty schema object is the OpenAPI "any value" schema, not a malformed one.
+func TestBuildOneOffAcceptsEmptySchemaObject(t *testing.T) {
+	fn := rawFn(map[string]kdexv1alpha1.PathItem{
+		"/v1/fn/x": {Get: rawOp(okOp)},
+	}, map[string]string{"Any": `{}`})
+
+	doc, err := NewOneOffBuilder().BuildOneOff("http://test", fn)
+
+	require.NoError(t, err)
+	assert.Contains(t, doc.Components.Schemas, "Any")
 }
 
 func TestSecuritySchemes(t *testing.T) {
