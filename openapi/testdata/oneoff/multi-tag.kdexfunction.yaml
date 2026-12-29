@@ -1,0 +1,69 @@
+apiVersion: kdex.dev/v1alpha1
+kind: KDexFunction
+metadata:
+  name: multi-tag
+  namespace: dev
+spec:
+  hostRef:
+    name: dev
+  api:
+    basePath: /v1/multi
+    paths:
+      /v1/multi/alpha:
+        get:
+          operationId: getAlpha
+          tags:
+            - tag-a
+          security:
+            - bearer:
+                - multi:alpha:read
+          responses:
+            "200":
+              description: OK
+      /v1/multi/bravo:
+        post:
+          operationId: postBravo
+          tags:
+            - tag-b
+          security:
+            - bearer: []
+          responses:
+            "201":
+              description: Created
+      /v1/multi/charlie/{id}:
+        get:
+          operationId: getCharlie
+          tags:
+            - tag-c
+          security: []
+          parameters:
+            - in: path
+              name: id
+              required: true
+              schema:
+                type: string
+          responses:
+            "200":
+              description: OK
+      /v1/multi/delta:
+        delete:
+          operationId: deleteDelta
+          tags:
+            - tag-d
+            - tag-a
+          security:
+            - bearer:
+                - multi:delta:delete
+            - apiKeyHeader:
+                - multi:delta:delete
+          responses:
+            "204":
+              description: No Content
+        get:
+          operationId: getDelta
+          tags:
+            - tag-e
+          security: []
+          responses:
+            "200":
+              description: OK

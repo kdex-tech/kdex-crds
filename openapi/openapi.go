@@ -11,7 +11,8 @@
 package openapi
 
 import (
-	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"regexp"
@@ -104,7 +105,10 @@ func (b *Builder) buildOpenAPI(
 			continue
 		}
 
-		for curPatternPath, curItem := range pathInfo.API.Paths {
+		// Sorted, so doc.Tags (built in encounter order) is the same on every
+		// build: the one-off document is generator input and is hashed.
+		for _, curPatternPath := range slices.Sorted(maps.Keys(pathInfo.API.Paths)) {
+			curItem := pathInfo.API.Paths[curPatternPath]
 			openapiPath := toOpenAPIPath(curPatternPath)
 			if openapiPath == "" {
 				continue
@@ -222,10 +226,10 @@ func (b *Builder) buildOpenAPI(
 			doc.Paths.Set(openapiPath, pathItem)
 		}
 
-		for key, schema := range pathInfo.API.Schemas {
-			_, found := doc.Components.Schemas[key]
-			if found {
-				key = key + ":conflict:" + rand.Text()[0:4]
+		for _, key := range slices.Sorted(maps.Keys(pathInfo.API.Schemas)) {
+			schema := pathInfo.API.Schemas[key]
+			if _, found := doc.Components.Schemas[key]; found {
+				key = conflictKey(key, basePath)
 			}
 
 			doc.Components.Schemas[key] = schema
@@ -471,6 +475,14 @@ func matchFilter(routePath string, info PathInfo, filter Filter) bool {
 	}
 
 	return true
+}
+
+// conflictKey names a schema whose name an earlier base path already took. The
+// suffix is a hash of the base path that defined it, so the key is the same on
+// every build and does not shift when other base paths come and go.
+func conflictKey(key, basePath string) string {
+	sum := sha256.Sum256([]byte(basePath))
+	return key + ":conflict:" + hex.EncodeToString(sum[:])[:8]
 }
 
 func toOpenAPIPath(routePath string) string {

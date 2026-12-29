@@ -1,0 +1,179 @@
+{
+  "components": {
+    "responses": {
+      "BadRequest": {
+        "description": "Bad Request"
+      },
+      "Forbidden": {
+        "description": "Forbidden"
+      },
+      "Found": {
+        "description": "Found"
+      },
+      "InternalServerError": {
+        "description": "Internal Server Error"
+      },
+      "NotFound": {
+        "description": "Not Found"
+      },
+      "SeeOther": {
+        "description": "See Other"
+      },
+      "Unauthorized": {
+        "description": "Unauthorized"
+      }
+    },
+    "securitySchemes": {
+      "apiKeyHeader": {
+        "description": "Stateless API Token in 'X-API-TOKEN' header",
+        "in": "header",
+        "name": "X-API-TOKEN",
+        "type": "apiKey"
+      },
+      "bearer": {
+        "bearerFormat": "JWT or PASETO",
+        "description": "Bearer token on the Authorization header - the default scheme. Admits every host-issued credential: a host JWT or a PASETO API token (PAT)",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Auto-generated OpenAPI specification for KDex Host",
+    "title": "KDex Host - multi-tag",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.0",
+  "paths": {
+    "/v1/multi/alpha": {
+      "get": {
+        "operationId": "getAlpha",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "multi:alpha:read"
+            ]
+          }
+        ],
+        "tags": [
+          "tag-a"
+        ]
+      },
+      "x-kdex-metadata": {},
+      "x-kdex-type": "FUNCTION"
+    },
+    "/v1/multi/bravo": {
+      "post": {
+        "operationId": "postBravo",
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tag-b"
+        ]
+      },
+      "x-kdex-metadata": {},
+      "x-kdex-type": "FUNCTION"
+    },
+    "/v1/multi/charlie/{id}": {
+      "get": {
+        "operationId": "getCharlie",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "tags": [
+          "tag-c"
+        ]
+      },
+      "x-kdex-metadata": {},
+      "x-kdex-type": "FUNCTION"
+    },
+    "/v1/multi/delta": {
+      "delete": {
+        "operationId": "deleteDelta",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "multi:delta:delete"
+            ]
+          },
+          {
+            "apiKeyHeader": [
+              "multi:delta:delete"
+            ]
+          }
+        ],
+        "tags": [
+          "tag-d",
+          "tag-a"
+        ]
+      },
+      "get": {
+        "operationId": "getDelta",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "tags": [
+          "tag-e"
+        ]
+      },
+      "x-kdex-metadata": {},
+      "x-kdex-type": "FUNCTION"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://dev.example.com"
+    }
+  ],
+  "tags": [
+    {
+      "name": "tag-a"
+    },
+    {
+      "name": "tag-b"
+    },
+    {
+      "name": "tag-c"
+    },
+    {
+      "name": "tag-e"
+    },
+    {
+      "name": "tag-d"
+    }
+  ]
+}

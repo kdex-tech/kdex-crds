@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
@@ -120,6 +122,59 @@ func TestBuildOneOffRegistersScopelessSchemes(t *testing.T) {
 
 	assert.Equal(t, []string{"apiKeyHeader", "bearer"}, slices.Sorted(maps.Keys(doc.Components.SecuritySchemes)))
 	assert.NotNil(t, doc.Components.Responses["Unauthorized"])
+}
+
+// TestBuildOneOffDeterministic pins a multi-path, multi-tag function: the
+// one-off document is generator input and is hashed, so the same CR must give
+// the same bytes on every build (map iteration must not leak into doc.Tags).
+// Unlike the goldens above, multi-tag is not a cluster capture: its golden was
+// produced by this package and reviewed by hand.
+func TestBuildOneOffDeterministic(t *testing.T) {
+	const serverURL = "https://dev.example.com"
+	const name = "multi-tag"
+
+	crBytes, err := os.ReadFile(filepath.Join("testdata", "oneoff", name+".kdexfunction.yaml"))
+	require.NoError(t, err)
+	var fn kdexv1alpha1.KDexFunction
+	require.NoError(t, yaml.Unmarshal(crBytes, &fn))
+
+	build := func() string {
+		got, err := json.MarshalIndent(NewOneOffBuilder().BuildOneOff(serverURL, &fn), "", "  ")
+		require.NoError(t, err)
+		return string(got) + "\n"
+	}
+
+	first := build()
+	for i := range 49 {
+		require.Equal(t, first, build(), "build %d differs from the first", i+2)
+	}
+
+	want, err := os.ReadFile(filepath.Join("testdata", "oneoff", name+".openapi-spec.json"))
+	require.NoError(t, err)
+	assert.Equal(t, string(want), first)
+}
+
+// Two base paths that define the same schema name get a deterministic
+// conflict key in the catalog, derived from the later base path.
+func TestBuildOpenAPISchemaConflictKeyIsDeterministic(t *testing.T) {
+	schema := func(desc string) map[string]*openapi.SchemaRef {
+		return map[string]*openapi.SchemaRef{"Thing": {Value: &openapi.Schema{Description: desc}}}
+	}
+	paths := map[string]PathInfo{
+		"/v1/a": {API: OpenAPI{BasePath: "/v1/a", Schemas: schema("a")}, Type: FunctionPathType},
+		"/v1/b": {API: OpenAPI{BasePath: "/v1/b", Schemas: schema("b")}, Type: FunctionPathType},
+	}
+	b := Builder{TypesToInclude: AllPathTypes}
+
+	sum := sha256.Sum256([]byte("/v1/b"))
+	wantKey := "Thing:conflict:" + hex.EncodeToString(sum[:])[:8]
+
+	for range 50 {
+		doc := b.BuildOpenAPI("http://test", "host", paths, Filter{})
+		assert.Equal(t, []string{"Thing", wantKey}, slices.Sorted(maps.Keys(doc.Components.Schemas)))
+		assert.Equal(t, "a", doc.Components.Schemas["Thing"].Value.Description)
+		assert.Equal(t, "b", doc.Components.Schemas[wantKey].Value.Description)
+	}
 }
 
 func TestSecuritySchemes(t *testing.T) {
