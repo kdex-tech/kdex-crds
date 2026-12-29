@@ -185,6 +185,33 @@ func TestBuildOpenAPISchemaConflictKeyIsDeterministic(t *testing.T) {
 	}
 }
 
+// The catalog bytes feed host-manager's ETag, so the same input must give the
+// same bytes on every build: map iteration must not leak into doc.Security.
+func TestBuildOpenAPIDeterministic(t *testing.T) {
+	api := func(fn string) OpenAPI {
+		return *FromKDexAPI(&rawFn(map[string]kdexv1alpha1.PathItem{
+			"/v1/" + fn + "/x": {Get: rawOp(okOp)},
+			"/v1/" + fn + "/y": {Post: rawOp(okOp)},
+		}, map[string]string{"Thing": `{"type":"string"}`}).Spec.API)
+	}
+	paths := map[string]PathInfo{
+		"/v1/a": {API: api("a"), Type: FunctionPathType},
+		"/v1/b": {API: api("b"), Type: FunctionPathType},
+	}
+	b := Builder{SecuritySchemes: SecuritySchemes(), TypesToInclude: AllPathTypes}
+
+	build := func() string {
+		got, err := json.MarshalIndent(b.BuildOpenAPI("http://test", "host", paths, Filter{}), "", "  ")
+		require.NoError(t, err)
+		return string(got)
+	}
+
+	first := build()
+	for i := range 49 {
+		require.Equal(t, first, build(), "build %d differs from the first", i+2)
+	}
+}
+
 // rawFn is a function whose spec.api is given as raw JSON, the way a CR
 // reaches the builder.
 func rawFn(paths map[string]kdexv1alpha1.PathItem, schemas map[string]string) *kdexv1alpha1.KDexFunction {

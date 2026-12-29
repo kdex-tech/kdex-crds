@@ -98,12 +98,12 @@ func (b *Builder) BuildOneOff(serverUrl string, fn *kdexv1alpha1.KDexFunction) (
 // host security scheme and a document-level security list.
 //
 // Unlike BuildOneOff it never fails, so one bad function cannot take down the
-// host catalog, and its output is deterministic. Base paths and their path
-// keys are visited in sorted order. When two source keys normalise to the
-// same OpenAPI path, the first visited (the lexically smaller base path, then
-// the lexically smaller key) wins and the other's operations are dropped. A
-// schema name already taken by an earlier base path is renamed
-// "<name>:conflict:<8 hex digits of sha256(base path)>".
+// host catalog, and its output is deterministic. Base paths, their path keys
+// and the security schemes are visited in sorted order. When two source keys
+// normalise to the same OpenAPI path, the first visited (the lexically
+// smaller base path, then the lexically smaller key) wins and the other's
+// operations are dropped. A schema name already taken by an earlier base
+// path is renamed "<name>:conflict:<8 hex digits of sha256(base path)>".
 func (b *Builder) BuildOpenAPI(
 	serverUrl string,
 	name string,
@@ -359,7 +359,10 @@ func (b *Builder) buildOpenAPI(
 		securitySchemes := openapi.SecuritySchemes{}
 		security := openapi.SecurityRequirements{}
 
-		for name, scheme := range *b.SecuritySchemes {
+		// Sorted, so doc.Security (a list) is the same on every build: the
+		// catalog bytes feed host-manager's ETag.
+		for _, name := range slices.Sorted(maps.Keys(*b.SecuritySchemes)) {
+			scheme := (*b.SecuritySchemes)[name]
 			if scheme.Ref != "" {
 				continue
 			}
