@@ -166,6 +166,12 @@ func (b *Builder) buildOpenAPI(
 				if op.Security != nil {
 					for _, scheme := range *op.Security {
 						for schemeName, scopes := range scheme {
+							// Register the scheme even when the requirement has
+							// no scopes ({bearer: []}): the requirement still
+							// names it, so the document must define it.
+							if _, ok := securitySchemesUsed[schemeName]; !ok {
+								securitySchemesUsed[schemeName] = []string{}
+							}
 							for _, scope := range scopes {
 								if !slices.Contains(securitySchemesUsed[schemeName], scope) {
 									securitySchemesUsed[schemeName] = append(securitySchemesUsed[schemeName], scope)

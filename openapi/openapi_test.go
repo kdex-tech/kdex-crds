@@ -97,6 +97,31 @@ func TestBuildOneOffEmitsOnlyReferencedSchemes(t *testing.T) {
 	assert.Empty(t, doc.Security, "a one-off document declares no document-level security")
 }
 
+// A requirement with no scopes ({bearer: []}) still names its scheme: the
+// one-off document must define it, or a generator that ignores an unresolved
+// scheme name would emit an unauthenticated operation (FUNCTION_CONTRACT.md
+// §2.1).
+func TestBuildOneOffRegistersScopelessSchemes(t *testing.T) {
+	fn := &kdexv1alpha1.KDexFunction{}
+	fn.Name = "fn"
+	fn.Spec.API.BasePath = "/v1/fn"
+	item := kdexv1alpha1.PathItem{}
+	item.SetGet(&openapi.Operation{
+		OperationID: "getThing",
+		Security: &openapi.SecurityRequirements{
+			{"bearer": {}},
+			{"apiKeyHeader": {}},
+		},
+		Responses: openapi.NewResponses(),
+	})
+	fn.Spec.API.Paths = map[string]kdexv1alpha1.PathItem{"/v1/fn/thing": item}
+
+	doc := NewOneOffBuilder().BuildOneOff("http://test", fn)
+
+	assert.Equal(t, []string{"apiKeyHeader", "bearer"}, slices.Sorted(maps.Keys(doc.Components.SecuritySchemes)))
+	assert.NotNil(t, doc.Components.Responses["Unauthorized"])
+}
+
 func TestSecuritySchemes(t *testing.T) {
 	schemes := SecuritySchemes()
 	names := slices.Sorted(maps.Keys(*schemes))
