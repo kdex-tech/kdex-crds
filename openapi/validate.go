@@ -79,15 +79,16 @@ func validateOneOffAPI(api *kdexv1alpha1.API) error {
 }
 
 // checkRaw decodes raw as the kdexv1alpha1 getters do and reports what they
-// would discard: a decode error, or non-empty JSON that decodes to the zero
-// value (e.g. `null`, or `{}` for an operation). An empty raw is not checked:
-// the getters' callers treat it as absent.
+// would discard: a decode error, or JSON that is empty or decodes to the zero
+// value (e.g. `null`, or `{}` for an operation). Callers pass only values that
+// are present (a non-nil operation, a listed parameter, a named schema), so
+// an empty raw is not "absent": the getters would render it as a zero value.
 func checkRaw[T any, PT interface {
 	*T
 	json.Unmarshaler
 }](raw []byte, what string) error {
 	if len(raw) == 0 {
-		return nil
+		return fmt.Errorf("empty %s: no raw JSON", what)
 	}
 	var v T
 	if err := PT(&v).UnmarshalJSON(raw); err != nil {

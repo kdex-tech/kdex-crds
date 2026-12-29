@@ -73,9 +73,9 @@ type Builder struct {
 //   - two spec.api.paths keys that normalise to the same OpenAPI path ("/x" and
 //     "/x/", "/x/{$}" and "/x", "/x/{p...}" and "/x/{p}"), naming both keys,
 //     sorted;
-//   - an operation, path parameter or schema whose raw JSON fails to decode or
-//     decodes to nothing (e.g. `null`, or `{}` for an operation), naming the
-//     path and method, the parameter index, or the schema name.
+//   - an operation, path parameter or schema whose raw JSON is empty, fails to
+//     decode or decodes to nothing (e.g. `null`, or `{}` for an operation),
+//     naming the path and method, the parameter index, or the schema name.
 func (b *Builder) BuildOneOff(serverUrl string, fn *kdexv1alpha1.KDexFunction) (*openapi.T, error) {
 	if err := validateOneOffAPI(&fn.Spec.API); err != nil {
 		return nil, err

@@ -318,6 +318,27 @@ func TestBuildOneOffRefusesMalformedRaw(t *testing.T) {
 			}, map[string]string{"S": `null`}),
 			wantErr: `spec.api.schemas["S"]: empty schema`,
 		},
+		{
+			name: "operation with no raw JSON",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp), Post: &runtime.RawExtension{}},
+			}, nil),
+			wantErr: `spec.api.paths["/v1/fn/x"].post: empty operation`,
+		},
+		{
+			name: "parameter with no raw JSON",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp), Parameters: []runtime.RawExtension{{}}},
+			}, nil),
+			wantErr: `spec.api.paths["/v1/fn/x"].parameters[0]: empty parameter`,
+		},
+		{
+			name: "schema with no raw JSON",
+			fn: rawFn(map[string]kdexv1alpha1.PathItem{
+				"/v1/fn/x": {Get: rawOp(okOp)},
+			}, map[string]string{"S": ``}),
+			wantErr: `spec.api.schemas["S"]: empty schema`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
