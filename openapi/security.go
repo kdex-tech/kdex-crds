@@ -15,6 +15,17 @@ const OAuthAuthorizePath = "/-/oauth/authorize"
 // Functions also POST RFC 8693 token exchanges to it (FUNCTION_CONTRACT.md §8).
 const TokenPath = "/-/token"
 
+// APITokenHeader is the name under which the host accepts a stateless API
+// token both as a header (apiKeyHeader) and as a cookie (apiKeyCookie). The
+// host strips it from every proxied request and bridges it to a FAT
+// (FUNCTION_CONTRACT.md §5.2), so it must equal the name host-manager matches.
+const APITokenHeader = "X-API-TOKEN"
+
+// APITokenQuery is the query parameter under which the host accepts a
+// stateless API token (apiKeyQuery). Like APITokenHeader, host-manager strips
+// it from the forwarded query and must match this name.
+const APITokenQuery = "api_token"
+
 const schemeTypeAPIKey = "apiKey"
 
 // AllPathTypes is every route type, in the order of KDexHost
@@ -42,34 +53,36 @@ func oauthFlowScopes() map[string]string {
 // SecuritySchemes is the registry of security schemes an auth-enabled host
 // defines. A KDexFunction's spec.api refers to them by name; the one-off
 // document carries the ones its operations use. A host with auth disabled
-// defines none.
+// defines none. It is the host's registry, not the set a function may use:
+// oidc is defined for the catalog, but a function naming it is refused at
+// admission and generation (FUNCTION_CONTRACT.md §6.2).
 func SecuritySchemes() *openapi.SecuritySchemes {
 	req := &openapi.SecuritySchemes{}
 
 	(*req)["apiKeyCookie"] = &openapi.SecuritySchemeRef{
 		Value: &openapi.SecurityScheme{
-			Description: "Stateless API Token in 'X-API-TOKEN' cookie",
+			Description: "Stateless API Token in '" + APITokenHeader + "' cookie",
 			Type:        schemeTypeAPIKey,
 			In:          "cookie",
-			Name:        "X-API-TOKEN",
+			Name:        APITokenHeader,
 		},
 	}
 
 	(*req)["apiKeyHeader"] = &openapi.SecuritySchemeRef{
 		Value: &openapi.SecurityScheme{
-			Description: "Stateless API Token in 'X-API-TOKEN' header",
+			Description: "Stateless API Token in '" + APITokenHeader + "' header",
 			Type:        schemeTypeAPIKey,
 			In:          "header",
-			Name:        "X-API-TOKEN",
+			Name:        APITokenHeader,
 		},
 	}
 
 	(*req)["apiKeyQuery"] = &openapi.SecuritySchemeRef{
 		Value: &openapi.SecurityScheme{
-			Description: "Stateless API Token in 'api_token' query parameter",
+			Description: "Stateless API Token in '" + APITokenQuery + "' query parameter",
 			Type:        schemeTypeAPIKey,
 			In:          "query",
-			Name:        "api_token",
+			Name:        APITokenQuery,
 		},
 	}
 

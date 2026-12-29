@@ -315,6 +315,25 @@ func TestBuildOneOffAcceptsEmptySchemaObject(t *testing.T) {
 	assert.Contains(t, doc.Components.Schemas, "Any")
 }
 
+// The names host-manager matches when it strips and bridges API tokens. They
+// are a wire contract (FUNCTION_CONTRACT.md §5.2, §6.1), so a change here is a
+// breaking change for every host, not a refactor.
+func TestSecurityNamesArePinned(t *testing.T) {
+	assert.Equal(t, "X-API-TOKEN", APITokenHeader)
+	assert.Equal(t, "api_token", APITokenQuery)
+	assert.Equal(t, "/-/token", TokenPath)
+	assert.Equal(t, "/-/oauth/authorize", OAuthAuthorizePath)
+
+	schemes := *SecuritySchemes()
+	assert.Equal(t, APITokenHeader, schemes["apiKeyCookie"].Value.Name)
+	assert.Equal(t, APITokenHeader, schemes["apiKeyHeader"].Value.Name)
+	assert.Equal(t, APITokenQuery, schemes["apiKeyQuery"].Value.Name)
+	flows := schemes["oauth2"].Value.Flows
+	for _, f := range []*openapi.OAuthFlow{flows.AuthorizationCode, flows.ClientCredentials, flows.Password} {
+		assert.Equal(t, TokenPath, f.TokenURL)
+	}
+}
+
 func TestSecuritySchemes(t *testing.T) {
 	schemes := SecuritySchemes()
 	names := slices.Sorted(maps.Keys(*schemes))
