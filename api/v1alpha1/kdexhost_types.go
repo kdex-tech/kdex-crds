@@ -337,7 +337,7 @@ type KDexHostSpec struct {
 type CompanionChart struct {
 	// chart is the name of the Helm chart.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=5
+	// +kubebuilder:validation:MinLength=1
 	Chart string `json:"chart" protobuf:"bytes,1,req,name=chart"`
 
 	// name is the name of the Helm release: a lowercase DNS subdomain of at
@@ -345,7 +345,7 @@ type CompanionChart struct {
 	// in the namespace, whose own release has that name, is refused when the
 	// host is reconciled.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=5
+	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=53
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	Name string `json:"name" protobuf:"bytes,2,req,name=name"`

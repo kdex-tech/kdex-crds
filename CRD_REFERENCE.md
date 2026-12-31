@@ -265,8 +265,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `chart` _string_ | chart is the name of the Helm chart. |  | MinLength: 5 <br />Required: \{\} <br /> |
-| `name` _string_ | name is the name of the Helm release: a lowercase DNS subdomain of at<br />most 53 characters, as Helm requires. A name that matches a KDexHost<br />in the namespace, whose own release has that name, is refused when the<br />host is reconciled. |  | MaxLength: 53 <br />MinLength: 5 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Required: \{\} <br /> |
+| `chart` _string_ | chart is the name of the Helm chart. |  | MinLength: 1 <br />Required: \{\} <br /> |
+| `name` _string_ | name is the name of the Helm release: a lowercase DNS subdomain of at<br />most 53 characters, as Helm requires. A name that matches a KDexHost<br />in the namespace, whose own release has that name, is refused when the<br />host is reconciled. |  | MaxLength: 53 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Required: \{\} <br /> |
 | `repository` _string_ | repository is the URL of the Helm repository. |  | Optional: \{\} <br /> |
 | `values` _string_ | values is the inline YAML values for the Helm chart. |  | Optional: \{\} <br /> |
 | `version` _string_ | version is the version of the Helm chart. |  | Optional: \{\} <br /> |
