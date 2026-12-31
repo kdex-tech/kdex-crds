@@ -836,7 +836,7 @@ spec:
                       properties:
                         chart:
                           description: chart is the name of the Helm chart.
-                          minLength: 5
+                          minLength: 1
                           type: string
                         name:
                           description: |-
@@ -845,7 +845,7 @@ spec:
                             in the namespace, whose own release has that name, is refused when the
                             host is reconciled.
                           maxLength: 53
-                          minLength: 5
+                          minLength: 1
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                           type: string
                         repository:

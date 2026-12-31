@@ -52,3 +52,20 @@ helm:
 	assert.NoError(t, err)
 	assert.Equal(t, spec.Helm, spec2.Helm)
 }
+
+// Both host kinds embed the same companion chart. Check the schema that
+// admits a release such as "eum" before it reaches the host manager.
+func TestCompanionChartShortNames(t *testing.T) {
+	for _, file := range []string{"kdex.dev_kdexhosts.yaml", "kdex.dev_kdexinternalhosts.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			spec := crdSpecSchema(t, file)["properties"].(map[string]any)
+			helm := spec["helm"].(map[string]any)["properties"].(map[string]any)
+			item := helm["companionCharts"].(map[string]any)["items"].(map[string]any)
+			fields := item["properties"].(map[string]any)
+			for _, field := range []string{"chart", "name"} {
+				assert.Contains(t, item["required"], field)
+				assert.EqualValues(t, 1, fields[field].(map[string]any)["minLength"], field)
+			}
+		})
+	}
+}
